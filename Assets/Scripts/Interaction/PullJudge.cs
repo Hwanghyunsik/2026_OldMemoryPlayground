@@ -1,4 +1,5 @@
 using UnityEngine;
+using Shinmyeong.Diagnostics;
 using Shinmyeong.Tracking;
 
 namespace Shinmyeong.Interaction
@@ -66,8 +67,8 @@ namespace Shinmyeong.Interaction
             if (!JudgingEnabled || GamePause.IsPaused || svc == null)
             {
                 // 일시정지 중 커서는 살아 있으므로(unscaled) 손 하강이 당김으로 잡히지 않게 막는다
-                _left.Reset();
-                _right.Reset();
+                Abort(_left, HandSide.Left);
+                Abort(_right, HandSide.Right);
                 return;
             }
 
@@ -75,11 +76,24 @@ namespace Shinmyeong.Interaction
             Step(svc, _right, HandSide.Right);
         }
 
+        /// 진행 중이던 판정을 버린다 — 무장까지 갔던 시도면 성능지표 로그에 중단으로 남긴다
+        void Abort(HandState state, HandSide side, bool trackingLost = false)
+        {
+            if (state.Armed)
+            {
+                var svc = BodyTrackingService.Instance;
+                PerfLog.End(PerfLog.Pull, side.ToString(), false,
+                    state.Current != null ? state.Current.name : "",
+                    svc != null ? svc.GetHandPos(side) : default, trackingLost);
+            }
+            state.Reset();
+        }
+
         void Step(BodyTrackingService svc, HandState state, HandSide side)
         {
             if (!svc.GetHandValid(side))
             {
-                state.Reset();
+                Abort(state, side, trackingLost: true);
                 return;
             }
 
@@ -121,13 +135,14 @@ namespace Shinmyeong.Interaction
                 {
                     state.Armed = true;
                     state.PeakY = viewportY;
+                    PerfLog.Begin(PerfLog.Pull, side.ToString(), state.Current.name, vp);
                 }
             }
             else
             {
                 if (state.Current == null || !state.Current.isActiveAndEnabled || !state.Current.WithinLateral(screenPos.x))
                 {
-                    state.Reset();
+                    Abort(state, side);
                     return;
                 }
 
@@ -138,6 +153,7 @@ namespace Shinmyeong.Interaction
                 if (state.PeakY - viewportY >= _pullDistanceViewport * svc.HandMapScaleY)
                 {
                     var pulled = state.Current;
+                    PerfLog.End(PerfLog.Pull, side.ToString(), true, pulled.name, vp);
                     state.Reset();
                     state.BlockedUntilExit = pulled;
                     pulled.NotifyPulled();

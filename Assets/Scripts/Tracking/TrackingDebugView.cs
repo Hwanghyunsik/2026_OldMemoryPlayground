@@ -105,9 +105,12 @@ namespace Shinmyeong.Tracking
                 + $"사람: {(_service.PersonPresent ? "감지됨" : "없음")}\n"
                 + $"왼손: {left} · 오른손: {right}\n"
                 + $"몸 중심 x: {body}\n"
-                + "F1 오버레이 · P 사람 토글(Mock)"
+                + $"F1 오버레이 · F3 좌우 거울({(_service.Mirror ? "켬" : "끔")}) · P 사람 토글(Mock)"
                 + (BodyTrackingService.DebugMode ? " · F2 마우스↔카메라" + (_service.CameraRunning ? " (카메라 켜짐)" : " (카메라 없음)") : "");
             GUI.Label(new Rect(10, _previewHeight + 20, 400, 120), text);
+
+            // 성능지표 실시간 값 — 카메라 디버그 정보 바로 아래 (2026-12-15)
+            GUI.Label(new Rect(10, _previewHeight + 125, 900, 200), Diagnostics.PerfLog.LiveText());
         }
 
         string HandLabel(HandSide side)

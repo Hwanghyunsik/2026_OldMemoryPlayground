@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
+using Shinmyeong.Diagnostics;
 using Shinmyeong.Flow;
 using Shinmyeong.Interaction;
 using Shinmyeong.Save;
@@ -148,6 +149,9 @@ namespace Shinmyeong.Games.Shopping
         void OnArrived(int zone)
         {
             _arrivals.Enqueue(zone);
+            var svc = BodyTrackingService.Instance;
+            PerfLog.End(PerfLog.Arrival, "body", true, $"Zone{zone}",
+                new Vector2(svc != null ? svc.BodyCenterX01 : 0f, 0f));
             // 좌우 이동 방향별 횟수 — 발판 도착 기준 (기준안 · 지표 표시 단위 확정 시 재검토)
             if (_lastMoveZone >= 0 && zone != _lastMoveZone)
             {
@@ -166,14 +170,28 @@ namespace Shinmyeong.Games.Shopping
             if (GamePause.IsPaused)
                 return; // 일시정지 중에는 도착 판정·마커 갱신 정지 (경과 시간은 timeScale=0으로 이미 멈춤)
             var svc = BodyTrackingService.Instance;
+            // 성능지표 로그용 — 판정 전 상태 (영역 진입 = 시작 · 도착 전 이탈 = 중단 · 도착은 OnArrived)
+            int prevZone = _judge.CurrentZoneId;
+            bool prevLocked = _judge.Locked;
             if (svc == null || !svc.BodyValid)
             {
+                if (prevZone >= 0 && !prevLocked)
+                    PerfLog.End(PerfLog.Arrival, "body", false, $"Zone{prevZone}", default, trackingLost: true);
                 _judge.Reset();
                 return;
             }
             // 몸 중심 리치 존으로 좌표가 확대되면 제자리 흔들림도 같이 커진다 — 정지 기준은 물리 거리 그대로 유지
             _judge.DriftScale = svc.BodyMapScaleX;
             _judge.Tick(svc.BodyCenterX01, Time.time);
+
+            if (_judge.CurrentZoneId != prevZone)
+            {
+                var bodyPos = new Vector2(svc.BodyCenterX01, 0f);
+                if (prevZone >= 0 && !prevLocked)
+                    PerfLog.End(PerfLog.Arrival, "body", false, $"Zone{prevZone}", bodyPos);
+                if (_judge.CurrentZoneId >= 0)
+                    PerfLog.Begin(PerfLog.Arrival, "body", $"Zone{_judge.CurrentZoneId}", bodyPos);
+            }
 
             // 사용자 현재 위치(몸 중심) 표시 — 발판 줄 위 (튜토리얼 영상)
             if (_userMarker != null)

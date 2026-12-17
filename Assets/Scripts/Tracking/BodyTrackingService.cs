@@ -17,7 +17,7 @@ namespace Shinmyeong.Tracking
         [SerializeField] MockPoseProvider _mock;
 
         [Header("디버그 — 마우스 입력 (에디터·개발 빌드에서만)")]
-        [Tooltip("켜면 에디터·개발 빌드는 시작부터 마우스를 오른손으로 쓴다 — 카메라가 연결돼 있어도 무시(좁은 장소에서 매번 카메라 인식을 안 해도 되게 · 2026-10-20).\nF2 로 마우스 ↔ 카메라 전환. 릴리스 빌드에는 영향 없음(카메라 없을 때만 Mock 대체)")]
+        [Tooltip("켜면 에디터는 시작부터 마우스를 오른손으로 쓴다 — 카메라가 연결돼 있어도 무시(좁은 장소에서 매번 카메라 인식을 안 해도 되게 · 2026-10-20).\n빌드는 개발 빌드여도 카메라로 시작한다(2026-12-15). F2 로 마우스 ↔ 카메라 전환(에디터·개발 빌드). 릴리스 빌드는 카메라 없을 때만 Mock 대체")]
         [SerializeField] bool _mouseInDebug = true;
 
         [Header("판정 기준값 (시작값 · 밸런스 문서에서 확정)")]
@@ -111,6 +111,7 @@ namespace Shinmyeong.Tracking
                     if (_tracking && _lostTime <= lostGrace)
                     {
                         Coasting = true;
+                        Diagnostics.PerfLog.TrackSample(bad: true); // 성능지표: 추적 중 위치를 갱신하지 못한 샘플
                         return;
                     }
                     Drop();
@@ -130,11 +131,13 @@ namespace Shinmyeong.Tracking
                     && _rejects < maxRejects)
                 {
                     _rejects++;
+                    Diagnostics.PerfLog.TrackSample(bad: true); // 성능지표: 이상치로 버린 샘플
                     return;
                 }
                 _rejects = 0;
                 _lastAcceptedRaw = raw;
 
+                Diagnostics.PerfLog.TrackSample(bad: false);
                 _target = _filter.Filter(raw, dt);
                 if (!_tracking)
                 {
@@ -228,6 +231,24 @@ namespace Shinmyeong.Tracking
         public IPoseProvider ActiveProvider { get; private set; }
         public bool Mirror => _mirror;
 
+        /// 좌표 계산에 실제로 쓰는 거울 여부 — 마우스(Mock)는 좌표를 거울 기준으로 미리 뒤집어 주므로 항상 켠다
+        bool MirrorNow => _mirror || ActiveProvider is MockPoseProvider;
+
+        const string MirrorPrefKey = "tracking_mirror";
+
+        /// 카메라 좌우(거울) 전환 — 카메라·드라이버에 따라 영상이 이미 뒤집혀 들어오는 경우가 있어
+        /// 설치 PC 에서 F3 으로 바꾸고 그 값을 저장한다 (2026-12-15)
+        public void SetMirror(bool on)
+        {
+            if (_mirror == on)
+                return;
+            _mirror = on;
+            PlayerPrefs.SetInt(MirrorPrefKey, on ? 1 : 0);
+            PlayerPrefs.Save();
+            RebuildFilters();
+            Debug.Log($"[Tracking] 카메라 좌우 거울 {(on ? "켬" : "끔")} (F3 · 저장됨)");
+        }
+
         /// 디버그 모드 = 에디터 또는 개발 빌드. 릴리스 빌드에서는 마우스 모드를 켤 수 없다
         public static bool DebugMode => Application.isEditor || Debug.isDebugBuild;
 
@@ -267,8 +288,13 @@ namespace Shinmyeong.Tracking
             if (_mock == null)
                 _mock = GetComponent<MockPoseProvider>();
 
+            if (PlayerPrefs.HasKey(MirrorPrefKey))
+                _mirror = PlayerPrefs.GetInt(MirrorPrefKey) == 1;
+
             RebuildFilters();
-            SetMouseMode(_mouseInDebug);
+            // 시작부터 마우스 모드는 에디터에서만 — 빌드(개발 빌드 포함)는 카메라로 시작한다 (2026-12-15 사용자 지적).
+            // 개발 빌드에서도 F2 로 마우스 전환은 가능
+            SetMouseMode(_mouseInDebug && Application.isEditor);
         }
 
         void OnValidate()
@@ -298,6 +324,8 @@ namespace Shinmyeong.Tracking
         {
             if (DebugMode && Keyboard.current != null && Keyboard.current.f2Key.wasPressedThisFrame)
                 SetMouseMode(!MouseMode);
+            if (Keyboard.current != null && Keyboard.current.f3Key.wasPressedThisFrame)
+                SetMirror(!_mirror);
 
             var provider = SelectProvider();
             if (provider != ActiveProvider)
@@ -329,11 +357,17 @@ namespace Shinmyeong.Tracking
                     : Time.deltaTime;
                 _lastFrameTimestamp = _frame.Timestamp;
 
-                _leftHand.UpdateTarget(_frame.Get(PoseJoint.LeftWrist), PersonPresent, frameDt, _mirror,
+                // 거울을 끈 경우 = 카메라가 이미 좌우가 뒤집힌 영상을 주는 경우 — 추정 모델이 왼손·오른손을 바꿔 부르므로 손목을 맞바꾼다
+                // (안 바꾸면 손 커서 그림이 반대 손으로 나온다 · 2026-12-15 사용자 지적)
+                bool swapHands = !MirrorNow;
+                _leftHand.UpdateTarget(_frame.Get(swapHands ? PoseJoint.RightWrist : PoseJoint.LeftWrist), PersonPresent, frameDt, MirrorNow,
                     _minKeypointScore, _handSustainScore, _weakScore, _maxJump, _maxConsecutiveRejects, _lostGrace);
-                _rightHand.UpdateTarget(_frame.Get(PoseJoint.RightWrist), PersonPresent, frameDt, _mirror,
+                _rightHand.UpdateTarget(_frame.Get(swapHands ? PoseJoint.LeftWrist : PoseJoint.RightWrist), PersonPresent, frameDt, MirrorNow,
                     _minKeypointScore, _handSustainScore, _weakScore, _maxJump, _maxConsecutiveRejects, _lostGrace);
                 UpdateBodyTarget(frameDt);
+
+                // 성능지표: 프레임 취득 → 추정 → 여기(커서·판정 입력 갱신)까지의 지연
+                Diagnostics.PerfLog.PipelineSample(_frame.CaptureTime);
             }
 
             // 렌더 프레임 보간: 추론 프레임 사이를 부드럽게 잇는다 (unscaled — 일시정지 중에도 커서는 움직인다)
@@ -432,7 +466,7 @@ namespace Shinmyeong.Tracking
                 return;
             }
 
-            if (_mirror)
+            if (MirrorNow)
                 x = 1f - x;
 
             _bodyTarget = _bodyFilter.Filter(Mathf.Clamp01(x), dt);

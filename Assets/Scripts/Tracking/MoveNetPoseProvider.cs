@@ -27,6 +27,7 @@ namespace Shinmyeong.Tracking
         /// 마지막 추론 1회에 걸린 시간(ms), 디버그 표시용
         public float LastInferenceMs { get; private set; }
         float _inferenceStartTime;
+        double _captureTime;
 
         void OnEnable()
         {
@@ -65,6 +66,7 @@ namespace Shinmyeong.Tracking
                 _output.ReadbackRequest();
                 _inferenceInFlight = true;
                 _inferenceStartTime = Time.realtimeSinceStartup;
+                _captureTime = Time.realtimeSinceStartupAsDouble;
             }
 
             if (_inferenceInFlight && _output.IsReadbackRequestDone())
@@ -85,6 +87,7 @@ namespace Shinmyeong.Tracking
                         };
                     }
                     _latest.Timestamp = Time.realtimeSinceStartupAsDouble;
+                    _latest.CaptureTime = _captureTime;
                     _latest.Valid = true;
                 }
                 _inferenceInFlight = false;

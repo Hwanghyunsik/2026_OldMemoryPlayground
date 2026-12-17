@@ -43,6 +43,9 @@ namespace Shinmyeong.Tracking
 
         public readonly PoseKeypoint[] Keypoints = new PoseKeypoint[JointCount];
         public double Timestamp;
+        /// 이 포즈를 만든 카메라 프레임을 추론에 넣은 시각 (realtimeSinceStartup) — 성능지표 반응속도 측정용.
+        /// 카메라가 아닌 제공자(마우스)는 0
+        public double CaptureTime;
         public bool Valid;
 
         public PoseKeypoint Get(PoseJoint joint) => Keypoints[(int)joint];
@@ -51,6 +54,7 @@ namespace Shinmyeong.Tracking
         {
             System.Array.Copy(Keypoints, other.Keypoints, JointCount);
             other.Timestamp = Timestamp;
+            other.CaptureTime = CaptureTime;
             other.Valid = Valid;
         }
     }

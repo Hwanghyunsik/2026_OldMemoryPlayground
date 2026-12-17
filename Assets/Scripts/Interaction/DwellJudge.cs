@@ -1,4 +1,5 @@
 using UnityEngine;
+using Shinmyeong.Diagnostics;
 using Shinmyeong.Tracking;
 
 namespace Shinmyeong.Interaction
@@ -82,6 +83,7 @@ namespace Shinmyeong.Interaction
             Progress01 = Mathf.Clamp01(_timer / CurrentTarget.DwellSeconds);
             if (_timer >= CurrentTarget.DwellSeconds)
             {
+                PerfLog.End(PerfLog.Dwell, "hand", true, CurrentTarget.name, HandPos());
                 CurrentTarget.NotifySelected();
                 _timer = 0f;
                 Progress01 = 0f;
@@ -112,13 +114,31 @@ namespace Shinmyeong.Interaction
                 return;
             if (target != CurrentTarget)
             {
+                // 성능지표 로그: 확정 전에 벗어나면 중단, 새 대상 진입은 시작 (완료된 대상 이탈은 기록하지 않는다)
+                if (CurrentTarget != null && CurrentTarget.IsArmed)
+                {
+                    // 진행하던 손의 추적이 끊겨서 벗어난 것인가(시스템) · 손이 스스로 벗어난 것인가(사용자)
+                    var svc = BodyTrackingService.Instance;
+                    bool lost = svc == null || !svc.GetHandValid(ActiveHand);
+                    PerfLog.End(PerfLog.Dwell, "hand", false, CurrentTarget.name, HandPos(), lost);
+                }
+
                 // 이전 대상은 이탈 → 즉시 리셋, 완료된 대상은 재무장
                 CurrentTarget?.Rearm();
                 _timer = 0f;
                 Progress01 = 0f;
             }
+            bool entered = target != null && target != CurrentTarget && target.IsArmed;
             CurrentTarget = target;
             ActiveHand = hand;
+            if (entered)
+                PerfLog.Begin(PerfLog.Dwell, "hand", target.name, HandPos());
+        }
+
+        Vector2 HandPos()
+        {
+            var svc = BodyTrackingService.Instance;
+            return svc != null ? svc.GetHandPos(ActiveHand) : default;
         }
     }
 }
